@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>IBOOM Admin</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+:root{font-family:Arial,sans-serif;color:#171717;background:#f5f5f5}*{box-sizing:border-box}body{margin:0}header{background:#111;color:#fff;padding:18px 22px;display:flex;justify-content:space-between;align-items:center}main{max-width:1100px;margin:28px auto;padding:0 16px}.panel{background:#fff;border:1px solid #ddd;padding:20px;margin-bottom:18px}input,textarea,select,button{font:inherit;padding:10px;border:1px solid #bbb;border-radius:4px;width:100%;margin:5px 0 12px}button{background:#111;color:#fff;border:0;cursor:pointer}button.secondary{background:#eee;color:#111}button.danger{background:#9d2020}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px}.hidden{display:none!important}.tabs{display:flex;gap:8px;flex-wrap:wrap}.tabs button{width:auto}.item{border-top:1px solid #ddd;padding:12px 0;display:grid;grid-template-columns:76px 1fr auto;gap:12px;align-items:center}.item img{width:76px;height:76px;object-fit:cover;background:#eee}.muted{color:#666;font-size:13px}.status{padding:10px;background:#f1f1f1;margin:10px 0;white-space:pre-wrap}
+</style>
+</head>
+<body>
+<header><strong>IBOOM — ADMIN</strong><button id="logout" class="hidden" style="width:auto">Log out</button></header>
+<main>
+<section id="login" class="panel">
+<h2>Admin login</h2>
+<p class="muted">Use the email and password you created in Supabase Authentication.</p>
+<label>Email</label><input id="email" type="email" autocomplete="username">
+<label>Password</label><input id="password" type="password" autocomplete="current-password">
+<button id="loginBtn">Sign in</button><div id="loginMsg" class="status">Enter your admin credentials.</div>
+</section>
+<section id="app" class="hidden">
+<div class="tabs"><button data-tab="products">Products</button><button data-tab="orders">Orders</button></div>
+<section id="productsTab" class="panel">
+<h2>Products</h2>
+<form id="productForm">
+<input id="productId" type="hidden">
+<div class="grid">
+<div><label>Product name *</label><input id="name" required></div>
+<div><label>Price (EGP) *</label><input id="price" type="number" min="0" step="0.01" required></div>
+<div><label>Category</label><input id="category" placeholder="Hoodies, tees, polos..."></div>
+<div><label>Stock</label><input id="stock" type="number" min="0" value="0"></div>
+<div><label>Sizes (comma-separated)</label><input id="sizes" placeholder="S, M, L, XL"></div>
+<div><label>Colors (comma-separated)</label><input id="colors" placeholder="Black, White"></div>
+</div>
+<label>Description</label><textarea id="description" rows="3"></textarea>
+<label>Product image</label><input id="image" type="file" accept="image/*">
+<label><input id="active" type="checkbox" checked style="width:auto"> Active / visible in store</label>
+<label><input id="newDrop" type="checkbox" style="width:auto"> New drop</label>
+<div class="grid"><button type="submit">Save product</button><button type="button" class="secondary" id="clearBtn">Clear form</button></div>
+</form>
+<div id="productMsg" class="status">Products will appear here.</div>
+<div id="productList"></div>
+</section>
+<section id="ordersTab" class="panel hidden">
+<h2>Orders</h2><button id="refreshOrders" class="secondary">Refresh orders</button>
+<div id="ordersMsg" class="status">Orders will appear here.</div><div id="orderList"></div>
+</section>
+</section>
+</main>
+<script>
+const SUPABASE_URL = "https://wrlvooyktpmviixjqxwh.supabase.co";
+const SUPABASE_ANON_KEY = "sb_publishable_4x1P3yJSPiJsdKyslZTo8Q_OE7u4mfy";
+const BUCKET = "product-images";
+const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+const $ = id => document.getElementById(id);
+let currentProducts = [];
+
+function msg(id, text){ $(id).textContent = text; }
+function showApp(session){ $("login").classList.toggle("hidden",!!session); $("app").classList.toggle("hidden",!session); $("logout").classList.toggle("hidden",!session); if(session) loadProducts(); }
+db.auth.getSession().then(({data})=>showApp(data.session));
+$("loginBtn").onclick = async()=>{msg("loginMsg","Signing in...");const {data,error}=await db.auth.signInWithPassword({email:$("email").value,password:$("password").value});if(error)msg("loginMsg",error.message);else showApp(data.session);};
+$("logout").onclick = async()=>{await db.auth.signOut();showApp(null);};
+document.querySelectorAll("[data-tab]").forEach(b=>b.onclick=()=>{const orders=b.dataset.tab==="orders";$("productsTab").classList.toggle("hidden",orders);$("ordersTab").classList.toggle("hidden",!orders);if(orders)loadOrders();});
+function resetForm(){$("productForm").reset();$("productId").value="";$("active").checked=true;$("stock").value=0;}
+$("clearBtn").onclick=resetForm;
+
+async function uploadImage(file){
+ const ext=(file.name.split(".").pop()||"jpg").replace(/[^a-z0-9]/gi,"").toLowerCase();
+ const path=`${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
+ const {error}=await db.storage.from(BUCKET).upload(path,file,{upsert:false,contentType:file.type});
+ if(error)throw error;
+ const {data}=db.storage.from(BUCKET).getPublicUrl(path);
+ return data.publicUrl;
+}
+$("productForm").onsubmit=async e=>{
+ e.preventDefault();msg("productMsg","Saving product...");
+ try{
+  const id=$("productId").value||null;let image_url=null;
+  const file=$("image").files[0];if(file)image_url=await uploadImage(file);
+  const row={name:$("name").value.trim(),price:Number($("price").value),category:$("category").value.trim(),stock:Number($("stock").value||0),sizes:$("sizes").value.split(",").map(x=>x.trim()).filter(Boolean),colors:$("colors").value.split(",").map(x=>x.trim()).filter(Boolean),description:$("description").value.trim(),is_active:$("active").checked,is_new_drop:$("newDrop").checked};
+  if(image_url)row.image_url=image_url;
+  let result=id?await db.from("products").update(row).eq("id",id):await db.from("products").insert(row);
+  if(result.error)throw result.error;
+  msg("productMsg","Product saved.");resetForm();await loadProducts();
+ }catch(err){msg("productMsg","Error: "+err.message);}
+};
+async function loadProducts(){
+ msg("productMsg","Loading products...");
+ const {data,error}=await db.from("products").select("*").order("created_at",{ascending:false});
+ if(error){msg("productMsg","Error: "+error.message);return;}
+ currentProducts=data||[];msg("productMsg",`${currentProducts.length} product(s) loaded.`);
+ $("productList").innerHTML="";
+ currentProducts.forEach(p=>{
+  const el=document.createElement("div");el.className="item";
+  const img=document.createElement("img");img.src=p.image_url||"";img.alt="";
+  const info=document.createElement("div");info.innerHTML=`<strong></strong><div class="muted"></div>`;
+  info.querySelector("strong").textContent=p.name;
+  info.querySelector(".muted").textContent=`EGP ${p.price} · Stock ${p.stock} · ${p.is_active?"Active":"Hidden"}`;
+  const actions=document.createElement("div");
+  const edit=document.createElement("button");edit.textContent="Edit";edit.onclick=()=>editProduct(p);
+  const del=document.createElement("button");del.textContent="Delete";del.className="danger";del.onclick=()=>deleteProduct(p.id);
+  actions.append(edit,del);el.append(img,info,actions);$("productList").append(el);
+ });
+}
+function editProduct(p){$("productId").value=p.id;$("name").value=p.name||"";$("price").value=p.price??0;$("category").value=p.category||"";$("stock").value=p.stock??0;$("sizes").value=(p.sizes||[]).join(", ");$("colors").value=(p.colors||[]).join(", ");$("description").value=p.description||"";$("active").checked=p.is_active!==false;$("newDrop").checked=!!p.is_new_drop;window.scrollTo({top:0,behavior:"smooth"});msg("productMsg","Editing "+p.name+". Choose a new image only if you want to replace the current one.");}
+async function deleteProduct(id){if(!confirm("Delete this product?"))return;const {error}=await db.from("products").delete().eq("id",id);msg("productMsg",error?"Error: "+error.message:"Product deleted.");if(!error)loadProducts();}
+$("refreshOrders").onclick=loadOrders;
+async function loadOrders(){
+ msg("ordersMsg","Loading orders...");
+ const {data,error}=await db.from("orders").select("*").order("created_at",{ascending:false});
+ if(error){msg("ordersMsg","Error: "+error.message);return;}
+ $("orderList").innerHTML="";msg("ordersMsg",`${(data||[]).length} order(s) loaded.`);
+ (data||[]).forEach(o=>{
+  const el=document.createElement("div");el.className="panel";
+  const h=document.createElement("strong");h.textContent=`${o.customer_name} — ${o.phone}`;
+  const detail=document.createElement("p");detail.textContent=`${o.address||""} · EGP ${o.total} · ${new Date(o.created_at).toLocaleString()}`;
+  const items=document.createElement("pre");items.textContent=JSON.stringify(o.items,null,2);
+  const sel=document.createElement("select");["Pending","Confirmed","Preparing","Shipped","Delivered","Cancelled"].forEach(s=>{const op=document.createElement("option");op.value=s;op.textContent=s;if(o.status===s)op.selected=true;sel.append(op);});
+  const save=document.createElement("button");save.textContent="Update status";save.onclick=async()=>{const {error}=await db.from("orders").update({status:sel.value}).eq("id",o.id);msg("ordersMsg",error?"Error: "+error.message:"Order status updated.");};
+  el.append(h,detail,items,sel,save);$("orderList").append(el);
+ });
+}
+</script>
+</body>
+</html>
